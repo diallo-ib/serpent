@@ -28,6 +28,8 @@ jobs:
           npm install @capacitor/core @capacitor/cli @capacitor/android
           npx cap init "Serpent" com.example.serpent --web-dir www
           npx cap add android
+          npm install @capacitor/assets
+          npx capacitor-assets generate --android --iconBackgroundColor '#1B1F3B' --iconBackgroundColorDark '#1B1F3B'
           npx cap sync android
 
       - name: Compiler l'APK

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#1B1F3B">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>Serpent</title>
+<style>
+:root{--bg:#1B1F3B;--board:#232A52;--tile:#2A3263;--snake:#F2B33D;--head:#FFD36E;--food:#E4572E;--text:#F4EFE6;--muted:#9AA0C8;--size:340px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font-family:"Trebuchet MS",system-ui,sans-serif;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;width:var(--size)}
+.stat{display:flex;flex-direction:column;line-height:1.1}
+.stat small{color:var(--muted);font-size:.78rem}
+.stat b{font-size:1.9rem;font-variant-numeric:tabular-nums}
+#pauseBtn{background:none;border:2px solid var(--muted);color:var(--text);border-radius:999px;padding:8px 16px;font:inherit;font-size:.95rem}
+#pauseBtn:focus-visible,.dpad button:focus-visible,#overlay button:focus-visible{outline:3px solid var(--head);outline-offset:2px}
+.wrap{position:relative;width:var(--size);height:var(--size);border-radius:14px;overflow:hidden;box-shadow:0 0 0 3px var(--tile)}
+canvas{display:block}
+#overlay{position:absolute;inset:0;background:rgba(27,31,59,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px}
+#overlay.hidden{display:none}
+#overlay h1{margin:0;font-size:2.6rem;letter-spacing:.02em;color:var(--head)}
+#overlay p{margin:0;color:var(--muted);max-width:24ch;line-height:1.4}
+#overlay button{margin-top:8px;background:var(--snake);color:#1B1F3B;border:0;border-radius:999px;padding:12px 34px;font:inherit;font-weight:700;font-size:1.1rem}
+.dpad{display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(2,64px);gap:8px;justify-content:center}
+.dpad button{background:var(--board);color:var(--text);border:2px solid var(--tile);border-radius:16px;font-size:1.5rem}
+.dpad button:active{background:var(--tile)}
+.u{grid-column:2;grid-row:1}.l{grid-column:1;grid-row:2}.d{grid-column:2;grid-row:2}.r{grid-column:3;grid-row:2}
+@media (hover:hover) and (pointer:fine){.dpad{display:none}}
+@media (max-height:640px){.dpad{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="stat"><small>Score</small><b id="score">0</b></div>
+  <div class="stat"><small>Record</small><b id="best">0</b></div>
+  <button id="pauseBtn" aria-label="Pause">Pause</button>
+</header>
+<div class="wrap">
+  <canvas id="c"></canvas>
+  <div id="overlay">
+    <h1 id="ovTitle">Serpent</h1>
+    <p id="ovText">Glisse le doigt sur l'écran ou utilise les flèches du clavier.</p>
+    <button id="ovBtn">Jouer</button>
+  </div>
+</div>
+<div class="dpad" aria-label="Directions">
+  <button class="u" data-d="0,-1" aria-label="Haut">▲</button>
+  <button class="l" data-d="-1,0" aria-label="Gauche">◀</button>
+  <button class="d" data-d="0,1" aria-label="Bas">▼</button>
+  <button class="r" data-d="1,0" aria-label="Droite">▶</button>
+</div>
+<script>
+(function(){
+const N=20, $=id=>document.getElementById(id);
+const cv=$('c'), ctx=cv.getContext('2d');
+const css=getComputedStyle(document.documentElement);
+const col=n=>css.getPropertyValue(n).trim();
+let cell=16, size=320;
+let snake, dir, queue, food, score, best=0, state='idle', timer=null;
+
+try{ best=parseInt(localStorage.getItem('serpent-best'))||0; }catch(e){}
+$('best').textContent=best;
+
+function resize(){
+  const s=Math.max(200,Math.min(innerWidth-24,innerHeight-(innerHeight>640?330:150),520));
+  cell=Math.floor(s/N); size=cell*N;
+  document.documentElement.style.setProperty('--size',size+'px');
+  const d=window.devicePixelRatio||1;
+  cv.width=size*d; cv.height=size*d; cv.style.width=size+'px'; cv.style.height=size+'px';
+  ctx.setTransform(d,0,0,d,0,0);
+  draw();
+}
+
+function reset(){
+  snake=[{x:10,y:10},{x:9,y:10},{x:8,y:10}];
+  dir={x:1,y:0}; queue=[]; score=0; $('score').textContent=0;
+  placeFood();
+}
+function placeFood(){
+  let p;
+  do{ p={x:Math.floor(Math.random()*N),y:Math.floor(Math.random()*N)}; }
+  while(snake.some(s=>s.x===p.x&&s.y===p.y));
+  food=p;
+}
+const delay=()=>Math.max(70,150-score*3);
+
+function start(){
+  clearTimeout(timer);
+  if(state==='idle'||state==='over') reset();
+  state='run'; $('overlay').classList.add('hidden'); draw();
+  timer=setTimeout(tick,delay());
+}
+function pause(){
+  if(state!=='run') return;
+  state='pause'; clearTimeout(timer);
+  showOverlay('Pause','Ton serpent t\'attend.','Reprendre');
+}
+function showOverlay(t,p,b){
+  $('ovTitle').textContent=t; $('ovText').textContent=p; $('ovBtn').textContent=b;
+  $('overlay').classList.remove('hidden');
+}
+function tick(){
+  if(state!=='run') return;
+  step(); draw();
+  if(state==='run') timer=setTimeout(tick,delay());
+}
+function step(){
+  if(queue.length) dir=queue.shift();
+  const h={x:snake[0].x+dir.x,y:snake[0].y+dir.y};
+  const ate=h.x===food.x&&h.y===food.y;
+  const body=ate?snake:snake.slice(0,-1);
+  if(h.x<0||h.y<0||h.x>=N||h.y>=N||body.some(s=>s.x===h.x&&s.y===h.y)) return gameOver();
+  snake.unshift(h);
+  if(ate){
+    score++; $('score').textContent=score; placeFood();
+    if(navigator.vibrate) navigator.vibrate(20);
+  } else snake.pop();
+}
+function gameOver(){
+  state='over'; clearTimeout(timer);
+  if(score>best){ best=score; $('best').textContent=best; try{localStorage.setItem('serpent-best',best);}catch(e){} }
+  if(navigator.vibrate) navigator.vibrate([60,40,60]);
+  showOverlay('Perdu','Score : '+score+' — Record : '+best,'Rejouer');
+}
+
+function setDir(x,y){
+  if(state==='idle'||state==='over'){ return; }
+  if(state==='pause') return;
+  const last=queue.length?queue[queue.length-1]:dir;
+  if((x===last.x&&y===last.y)||(x===-last.x&&y===-last.y)) return;
+  if(queue.length<3) queue.push({x,y});
+}
+
+function draw(){
+  if(!snake){ reset(); }
+  const bg=col('--board'), tile=col('--tile');
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    ctx.fillStyle=(x+y)%2?tile:bg; ctx.fillRect(x*cell,y*cell,cell,cell);
+  }
+  // nourriture
+  ctx.fillStyle=col('--food'); ctx.beginPath();
+  ctx.arc(food.x*cell+cell/2,food.y*cell+cell/2,cell*.34,0,7); ctx.fill();
+  // serpent
+  const pad=Math.max(1,cell*.08), r=cell*.28;
+  snake.forEach((s,i)=>{
+    ctx.fillStyle=i===0?col('--head'):col('--snake');
+    ctx.beginPath(); ctx.roundRect(s.x*cell+pad,s.y*cell+pad,cell-pad*2,cell-pad*2,r); ctx.fill();
+  });
+  // yeux
+  const h=snake[0], cx=h.x*cell+cell/2, cy=h.y*cell+cell/2;
+  const px=-dir.y, py=dir.x, e=cell*.18, f=cell*.14;
+  ctx.fillStyle='#1B1F3B';
+  [-1,1].forEach(k=>{ ctx.beginPath(); ctx.arc(cx+dir.x*f+px*e*k,cy+dir.y*f+py*e*k,cell*.07,0,7); ctx.fill(); });
+}
+
+// Clavier
+addEventListener('keydown',e=>{
+  const m={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],w:[0,-1],s:[0,1],a:[-1,0],d:[1,0],z:[0,-1],q:[-1,0]};
+  const k=m[e.key];
+  if(k){ e.preventDefault(); if(state==='idle'||state==='over'||state==='pause'){ if(state!=='pause')start(); else start(); } setDir(k[0],k[1]); }
+  else if(e.key===' '||e.key==='p'){ e.preventDefault(); state==='run'?pause():start(); }
+});
+// Boutons
+$('ovBtn').onclick=start;
+$('pauseBtn').onclick=()=>state==='run'?pause():(state==='pause'&&start());
+document.querySelectorAll('.dpad button').forEach(b=>{
+  b.addEventListener('pointerdown',e=>{ e.preventDefault(); const [x,y]=b.dataset.d.split(',').map(Number); setDir(x,y); });
+});
+// Glissement du doigt
+let sx=0,sy=0,tracking=false;
+addEventListener('pointerdown',e=>{ if(e.target.closest('button'))return; tracking=true; sx=e.clientX; sy=e.clientY; });
+addEventListener('pointermove',e=>{
+  if(!tracking) return;
+  const dx=e.clientX-sx, dy=e.clientY-sy;
+  if(Math.max(Math.abs(dx),Math.abs(dy))<24) return;
+  if(Math.abs(dx)>Math.abs(dy)) setDir(dx>0?1:-1,0); else setDir(0,dy>0?1:-1);
+  sx=e.clientX; sy=e.clientY;
+});
+addEventListener('pointerup',()=>tracking=false);
+addEventListener('pointercancel',()=>tracking=false);
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) pause(); });
+addEventListener('resize',resize);
+
+resize();
+if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
+  addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+})();
+</script>
+</body>
+</html>
